@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="az">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://*.supabase.co; base-uri 'none'; form-action 'none'">
+<title>Cədvəllər</title>
+<style>
+:root{color-scheme:dark;--bg:#000;--card:#0c0c0c;--ink:#fff;--line:#333;--acc:#fff;--err:#ff6b6b}
+body{margin:0;padding:20px;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+[hidden]{display:none!important}
+input,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 11px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}.on{background:#fff;color:#000}
+.up{color:#3ddc6d;font-weight:600}.down{color:#ff5252;font-weight:600}
+nav small{display:block;opacity:.65}
+button:disabled{opacity:.4;cursor:default}
+#login{max-width:300px;margin:18vh auto;display:grid;gap:10px}
+nav,.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.wrap{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+th,td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--line)}
+td input{width:180px;margin-right:6px}
+#msg{color:var(--err);min-height:1.4em}
+</style>
+</head>
+<body>
+<form id="login">
+  <h1>Giriş</h1>
+  <input id="pw" type="password" placeholder="Şifrə" autocomplete="current-password" required>
+  <button>Daxil ol</button>
+</form>
+<main id="app" hidden>
+  <div class="bar"><button id="refresh">Yenilə</button><button id="out">Çıxış</button></div>
+  <nav id="tables"></nav>
+  <div class="bar" id="pager" hidden><button id="prev">Əvvəlki</button><span id="info"></span><button id="next">Növbəti</button></div>
+  <div class="wrap" id="wrap" hidden><table id="grid"></table></div>
+</main>
+<p id="msg" role="status"></p>
+<script>
+// BURANI DƏYİŞ: öz project ref-ini yaz
+const API = "https://mdxkhswxnhyyrxgejxjc.supabase.co/functions/v1/table-admin";
+const COLS = ["status","host","last_seen","mac","ip","port","modem_source"];
+const ONLINE = ["online","true","1","up","active","on"];
+const isUp = v => ONLINE.includes(String(v).trim().toLowerCase());
+function when(v) {
+  const d = new Date(v);
+  if (!v || isNaN(d)) return "—";
+  const p = n => String(n).padStart(2, "0");
+  return `${p(d.getDate())}.${p(d.getMonth()+1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+const SIZE = 200;
+const $ = id => document.getElementById(id);
+let password = "", table = "", page = 0, seq = 0;
+
+async function api(body) {
+  const r = await fetch(API, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({...body, password})});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Sorğu alınmadı (" + r.status + ")");
+  return d;
+}
+const say = t => $("msg").textContent = t;
+const el = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
+
+async function loadTables() {
+  const {tables} = await api({action:"list"});
+  $("tables").replaceChildren(...tables.map(({name, last}) => {
+    const b = el("button", name);
+    b.className = name === table ? "on" : "";
+    b.append(el("small", "Son yenilənmə: " + when(last)));
+    b.onclick = () => {
+      table = name; page = 0;
+      for (const x of $("tables").children) x.className = x === b ? "on" : "";
+      loadRows();
+    };
+    return b;
+  }));
+  if (!tables.length) say("Uyğun cədvəl tapılmadı.");
+}
+
+async function loadRows() {
+  const mine = ++seq;
+  say("Yüklənir…");
+  $("wrap").hidden = $("pager").hidden = true;
+  try {
+    const {rows, total, last} = await api({action:"rows", table, page});
+    if (mine !== seq) return;
+    const head = el("tr");
+    head.append(...COLS.map(c => el("th", c)));
+    $("grid").replaceChildren(head, ...rows.map(rowEl));
+    $("info").textContent = `${table}: ${total} sətir, səhifə ${page+1}/${Math.max(1, Math.ceil(total/SIZE))}, son yenilənmə: ${when(last)}`;
+    $("prev").disabled = page === 0;
+    $("next").disabled = (page+1)*SIZE >= total;
+    $("wrap").hidden = $("pager").hidden = false;
+    say("");
+  } catch (e) { if (mine === seq) say(e.message); }
+}
+
+function rowEl(row) {
+  const tr = el("tr");
+  for (const c of COLS) {
+    if (c !== "host") {
+      const cell = el("td", c === "last_seen" ? when(row[c]) : String(row[c] ?? ""));
+      if (c === "status") {
+        cell.className = isUp(row[c]) ? "up" : "down";
+        cell.textContent = isUp(row[c]) ? "● Onlayn" : "● Oflayn";
+      }
+      tr.append(cell); continue;
+    }
+    const td = el("td"), input = el("input"), save = el("button", "Saxla");
+    const name = table;
+    let old = row.host ?? "";
+    input.value = old; input.maxLength = 255; save.disabled = true;
+    input.oninput = () => save.disabled = input.value === old;
+    save.onclick = async () => {
+      save.disabled = true;
+      const value = input.value.trim();
+      try {
+        await api({action:"update", table:name, mac:row.mac, host:value});
+        old = input.value = value; say("");
+        save.textContent = "Saxlanıldı";
+        setTimeout(() => save.textContent = "Saxla", 1500);
+      } catch (e) { say(e.message); save.disabled = false; }
+    };
+    input.onkeydown = e => { if (e.key === "Enter" && !save.disabled) save.click(); };
+    td.append(input, save); tr.append(td);
+  }
+  return tr;
+}
+
+$("login").onsubmit = async e => {
+  e.preventDefault();
+  password = $("pw").value; say("Yoxlanılır…");
+  try {
+    await loadTables();
+    $("pw").value = ""; $("login").hidden = true; $("app").hidden = false;
+    if ($("tables").children.length) say("");
+  } catch (err) { password = ""; say(err.message); }
+};
+$("out").onclick = () => location.reload();
+$("refresh").onclick = () => loadTables().then(() => table && loadRows()).catch(e => say(e.message));
+$("prev").onclick = () => { page--; loadRows(); };
+$("next").onclick = () => { page++; loadRows(); };
+</script>
+</body>
+</html>
